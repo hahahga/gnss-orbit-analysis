@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GNSS 轨道可视化系统 | Deep Space Monitor</title>
+    
+    <!-- 引入 CesiumJS -->
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.113/Build/Cesium/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.113/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+    
+    <!-- 引入 Bootstrap 5 & Icons -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    
+    <!-- 引入 Plotly -->
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+
+    <!-- 自定义 Cyberpunk 样式 -->
+    <style>
+        body, html {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background-color: #000;
+            color: #e0e0e0;
+        }
+
+        /* 全屏地球容器 */
+        #cesiumContainer {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 0;
+        }
+
+        /* 悬浮面板通用样式 (毛玻璃) */
+        .glass-panel {
+            background: rgba(12, 20, 39, 0.75);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(0, 242, 255, 0.2);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+            border-radius: 12px;
+            padding: 20px;
+            position: absolute;
+            z-index: 1;
+            transition: all 0.3s ease;
+        }
+
+        /* 左侧控制栏 */
+        #sidebar {
+            top: 20px;
+            left: 20px;
+            width: 320px;
+        }
+
+        /* 底部图表栏 */
+        #bottom-panel {
+            bottom: 20px;
+            left: 20px;
+            right: 20px;
+            height: 250px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* 标题样式 */
+        h1, h4 {
+            color: #00f2ff; /* 赛博青 */
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            font-weight: 700;
+            text-shadow: 0 0 10px rgba(0, 242, 255, 0.5);
+        }
+
+        /* 控件美化 */
+        .form-select, .btn {
+            background-color: rgba(0, 0, 0, 0.5);
+            border: 1px solid #00f2ff;
+            color: #fff;
+            border-radius: 4px;
+        }
+        .form-select:focus, .btn:focus {
+            box-shadow: 0 0 10px rgba(0, 242, 255, 0.3);
+            border-color: #fff;
+        }
+        .btn-primary {
+            background: linear-gradient(45deg, #0061ff, #00f2ff);
+            border: none;
+            font-weight: bold;
+        }
+        .btn-primary:hover {
+            background: linear-gradient(45deg, #00f2ff, #0061ff);
+            box-shadow: 0 0 15px #00f2ff;
+        }
+
+        /* 状态指示灯 */
+        .status-indicator {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background-color: #555;
+            margin-right: 8px;
+            box-shadow: 0 0 5px currentColor;
+        }
+        .status-active { background-color: #0f0; color: #0f0; }
+        .status-offline { background-color: #f00; color: #f00; }
+
+        /* 滚动条美化 */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: rgba(0,0,0,0.3); }
+        ::-webkit-scrollbar-thumb { background: #00f2ff; border-radius: 3px; }
+
+        /* Cesium 版权信息隐藏 (仅用于截图美观，实际开发请保留) */
+        .cesium-viewer-bottom { display: none; }
+    </style>
+</head>
+<body>
+
+    <!-- 3D 地球容器 -->
+    <div id="cesiumContainer"></div>
+
+    <!-- 左侧控制面板 -->
+    <div id="sidebar" class="glass-panel">
+        <h4 class="mb-4"><i class="fas fa-satellite"></i> 轨道监控系统</h4>
+        
+        <div class="mb-3">
+            <label class="form-label text-muted small">选择卫星 (PRN)</label>
+            <select id="satSelector" class="form-select">
+                <!-- 动态生成 -->
+                <option value="G01">G01</option>
+                <option value="G02">G02</option>
+                <option value="G05">G05</option>
+            </select>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label text-muted small">功能开关</label>
+            <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="showOrbit" checked>
+                <label class="form-check-label" for="showOrbit">显示全天轨道</label>
+            </div>
+            <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="showVis" checked>
+                <label class="form-check-label" for="showVis">标记可见时段</label>
+            </div>
+        </div>
+
+        <div class="d-grid gap-2">
+            <button class="btn btn-primary" onclick="loadSatelliteData()">
+                <i class="fas fa-play"></i> 开始解算与渲染
+            </button>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label text-muted small">导出功能</label>
+            <div class="d-grid gap-2">
+                <button id="exportEarthBtn" class="btn btn-secondary">
+                    <i class="fas fa-download"></i> 导出地球场景
+                </button>
+                <button id="exportChartBtn" class="btn btn-secondary">
+                    <i class="fas fa-download"></i> 导出精度图表
+                </button>
+            </div>
+        </div>
+
+        <hr class="border-secondary my-4">
+        
+        <div class="mb-2">
+            <h6 class="text-info">当前状态</h6>
+            <div class="d-flex justify-content-between small mb-1">
+                <span><span class="status-indicator status-active"></span>系统连接</span>
+                <span class="text-success">正常</span>
+            </div>
+            <div class="d-flex justify-content-between small">
+                <span>南宁站可见性:</span>
+                <span id="visStatus" class="text-muted">--</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- 底部数据图表面板 -->
+    <div id="bottom-panel" class="glass-panel">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 class="m-0 text-info"><i class="fas fa-chart-line"></i> 广播星历精度分析 (RMS 误差)</h6>
+            <button class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('bottom-panel').style.display='none'"><i class="fas fa-times"></i></button>
+        </div>
+        <div id="chartContainer" style="width: 100%; height: 100%;"></div>
+    </div>
+
+    <!-- 引入自定义 JS -->
+    <script src="/static/js/main.js"></script>
+</body>
+</html>
